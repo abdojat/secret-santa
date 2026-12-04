@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { io as createSocket } from 'socket.io-client';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { Assignment, connectDatabase, disconnectDatabase, Participant, Room } from '../server/database.js';
 import { createApplication } from '../server/app.js';
 
 function jsonRequest(base, route, { token, method = 'GET', data } = {}) {
@@ -40,9 +39,14 @@ function waitForSocket(socket, event) {
 }
 
 test('participants can join, recover, see only their own draw, and reconnect after restart', async (t) => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-santa-test-'));
-  const dbPath = path.join(folder, 'test.sqlite');
-  let application = createApplication({ dbPath, production: false });
+  const replicaSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  const mongoUri = replicaSet.getUri('secret-santa-test');
+  await connectDatabase(mongoUri);
+  let application = createApplication({
+    clientUrl: 'http://localhost:5173',
+    sessionSecret: 'test-secret-value-that-is-at-least-thirty-two-characters',
+    production: false
+  });
   const address = await application.listen(0);
   let base = `http://127.0.0.1:${address.port}`;
   const sockets = [];
@@ -51,10 +55,9 @@ test('participants can join, recover, see only their own draw, and reconnect aft
       socket.disconnect();
       socket.io.engine?.close();
     }
-    if (application) {
-      await application.close();
-    }
-    fs.rmSync(folder, { recursive: true, force: true });
+    if (application) await application.close();
+    else await disconnectDatabase();
+    await replicaSet.stop();
   });
 
   const created = await jsonRequest(base, '/api/rooms', {
@@ -65,9 +68,10 @@ test('participants can join, recover, see only their own draw, and reconnect aft
   const originalHostToken = host.sessionToken;
   assert.match(host.code, /^[A-HJ-NP-Z2-9]{6}$/);
 
-  const joined = await Promise.all(['Riley', 'Mina'].map((name) =>
-    jsonRequest(base, `/api/rooms/${host.code}/join`, { method: 'POST', data: { name } })
-  ));
+  const joined = [];
+  for (const name of ['Riley', 'Mina']) {
+    joined.push(await jsonRequest(base, `/api/rooms/${host.code}/join`, { method: 'POST', data: { name } }));
+  }
   assert.deepEqual(joined.map((result) => result.status), [201, 201]);
   const participants = [host, ...joined.map((result) => result.body)];
 
@@ -102,12 +106,12 @@ test('participants can join, recover, see only their own draw, and reconnect aft
     socket.connect();
     await connected;
   }
-  const roomUpdate = waitForSocket(sockets[0], 'room:updated');
+  const roomUpdateEvent = waitForSocket(sockets[0], 'room:updated');
   const reconnected = waitForSocket(sockets[0], 'connect');
   sockets[0].disconnect();
   sockets[0].connect();
   await reconnected;
-  assert.equal((await roomUpdate).participantCount, 3);
+  assert.equal((await roomUpdateEvent).participantCount, 3);
 
   const recovered = await jsonRequest(base, '/api/recover', {
     method: 'POST', data: { code: host.code, recoveryCode: host.recoveryCode }
@@ -141,8 +145,11 @@ test('participants can join, recover, see only their own draw, and reconnect aft
   assert.equal(tooSmall.status, 400);
 
   const startEvent = waitForSocket(sockets[1], 'draw:started');
-  const started = await jsonRequest(base, `/api/rooms/${host.code}/start`, { method: 'POST', token: host.sessionToken });
-  assert.equal(started.status, 200);
+  const concurrentDraws = await Promise.all([
+    jsonRequest(base, `/api/rooms/${host.code}/start`, { method: 'POST', token: host.sessionToken }),
+    jsonRequest(base, `/api/rooms/${host.code}/start`, { method: 'POST', token: host.sessionToken })
+  ]);
+  assert.deepEqual(concurrentDraws.map(({ status }) => status).sort(), [200, 409]);
   assert.deepEqual(await startEvent, { code: host.code });
 
   const privateViews = await Promise.all(participants.map((person, index) =>
@@ -158,23 +165,29 @@ test('participants can join, recover, see only their own draw, and reconnect aft
   });
   assert.equal(new Set(recipients).size, 3);
   assert.deepEqual(recipients.slice().sort(), ['Host', 'Mina', 'Riley']);
+  assert.equal(await Assignment.countDocuments({}), 3);
 
-  const repeatedDraw = await jsonRequest(base, `/api/rooms/${host.code}/start`, { method: 'POST', token: host.sessionToken });
-  assert.equal(repeatedDraw.status, 409);
   const lateJoin = await jsonRequest(base, `/api/rooms/${host.code}/join`, { method: 'POST', data: { name: 'Latecomer' } });
   assert.equal(lateJoin.status, 409);
 
-  const credentialStorage = application.db.prepare(`
-    SELECT session_hash, recovery_hash FROM participants WHERE room_id = (SELECT id FROM rooms WHERE code = ?)
-  `).all(host.code);
-  assert.ok(credentialStorage.every((row) => row.session_hash !== host.sessionToken && !row.recovery_hash.includes(host.recoveryCode)));
+  const credentialRoom = await Room.findOne({ code: host.code });
+  const credentialStorage = await Participant.find({ roomId: credentialRoom._id })
+    .select('sessionHash recoveryHash')
+    .lean();
+  assert.ok(credentialStorage.every((row) =>
+    row.sessionHash !== host.sessionToken && !row.recoveryHash.includes(host.recoveryCode)
+  ));
 
   for (const socket of sockets) socket.disconnect();
   for (const socket of sockets) socket.io.engine?.close();
-  application = await (async () => {
-    await application.close();
-    return createApplication({ dbPath, production: false });
-  })();
+  await application.close();
+  application = null;
+  await connectDatabase(mongoUri);
+  application = createApplication({
+    clientUrl: 'http://localhost:5173',
+    sessionSecret: 'test-secret-value-that-is-at-least-thirty-two-characters',
+    production: false
+  });
   const restartedAddress = await application.listen(0);
   base = `http://127.0.0.1:${restartedAddress.port}`;
   const afterRestart = await jsonRequest(base, `/api/rooms/${host.code}`, { token: host.sessionToken });

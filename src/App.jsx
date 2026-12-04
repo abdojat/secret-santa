@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 
 const SESSION_KEY = 'secret-santa-session';
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 async function request(url, options = {}) {
-  const response = await fetch(url, {
+  const response = await fetch(`${API_URL}${url}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -238,7 +239,9 @@ function Room({ session, onLeave }) {
 
   useEffect(() => {
     refresh().catch((loadError) => setError(loadError.message));
-    const socket = io({ auth: { code: session.code, token: session.token } });
+    const socket = API_URL
+      ? io(API_URL, { auth: { code: session.code, token: session.token } })
+      : io({ auth: { code: session.code, token: session.token } });
     socket.on('room:updated', () => refresh().catch((loadError) => setError(loadError.message)));
     socket.on('draw:started', () => refresh().catch((loadError) => setError(loadError.message)));
     socket.on('connect_error', () => setError('Live updates paused. Reconnecting…'));

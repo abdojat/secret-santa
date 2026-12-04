@@ -1,44 +1,54 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import Database from 'better-sqlite3';
+import mongoose from 'mongoose';
 
-export function openDatabase(filename) {
-  fs.mkdirSync(path.dirname(filename), { recursive: true });
-  const db = new Database(filename);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS rooms (
-      id INTEGER PRIMARY KEY,
-      code TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL COLLATE NOCASE,
-      budget TEXT,
-      draw_started_at TEXT,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
+const { Schema } = mongoose;
 
-    CREATE TABLE IF NOT EXISTS participants (
-      id INTEGER PRIMARY KEY,
-      room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-      name TEXT NOT NULL COLLATE NOCASE,
-      session_hash TEXT NOT NULL UNIQUE,
-      recovery_hash TEXT NOT NULL UNIQUE,
-      is_host INTEGER NOT NULL DEFAULT 0 CHECK (is_host IN (0, 1)),
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      UNIQUE (room_id, name)
-    );
+const roomSchema = new Schema({
+  code: { type: String, required: true, uppercase: true, trim: true, minlength: 6, maxlength: 6 },
+  name: { type: String, required: true, trim: true, maxlength: 60 },
+  budget: { type: String, default: null, maxlength: 30 },
+  drawStartedAt: { type: Date, default: null },
+  revision: { type: Number, default: 0 }
+}, { timestamps: true });
+roomSchema.index({ code: 1 }, { unique: true });
 
-    CREATE TABLE IF NOT EXISTS assignments (
-      id INTEGER PRIMARY KEY,
-      room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-      giver_id INTEGER NOT NULL UNIQUE REFERENCES participants(id) ON DELETE CASCADE,
-      recipient_id INTEGER NOT NULL UNIQUE REFERENCES participants(id) ON DELETE CASCADE,
-      CHECK (giver_id != recipient_id)
-    );
+const participantSchema = new Schema({
+  roomId: { type: Schema.Types.ObjectId, ref: 'Room', required: true },
+  name: { type: String, required: true, trim: true, maxlength: 40 },
+  normalizedName: { type: String, required: true, lowercase: true, trim: true },
+  sessionHash: { type: String, required: true, unique: true },
+  recoveryHash: { type: String, required: true, unique: true },
+  isHost: { type: Boolean, default: false }
+}, { timestamps: true });
+participantSchema.index({ roomId: 1, normalizedName: 1 }, { unique: true });
+participantSchema.index({ roomId: 1, createdAt: 1 });
 
-    CREATE INDEX IF NOT EXISTS idx_participants_room ON participants(room_id);
-    CREATE INDEX IF NOT EXISTS idx_assignments_room ON assignments(room_id);
-    CREATE INDEX IF NOT EXISTS idx_rooms_code ON rooms(code);
-  `);
-  return db;
+const assignmentSchema = new Schema({
+  roomId: { type: Schema.Types.ObjectId, ref: 'Room', required: true },
+  giverId: { type: Schema.Types.ObjectId, ref: 'Participant', required: true },
+  recipientId: { type: Schema.Types.ObjectId, ref: 'Participant', required: true }
+}, { timestamps: true });
+assignmentSchema.index({ roomId: 1, giverId: 1 }, { unique: true });
+assignmentSchema.index({ roomId: 1, recipientId: 1 }, { unique: true });
+assignmentSchema.pre('validate', function validateNoSelfAssignment() {
+  if (this.giverId?.equals(this.recipientId)) {
+    this.invalidate('recipientId', 'A participant cannot be assigned to themselves.');
+  }
+});
+
+export const Room = mongoose.models.Room || mongoose.model('Room', roomSchema);
+export const Participant = mongoose.models.Participant || mongoose.model('Participant', participantSchema);
+export const Assignment = mongoose.models.Assignment || mongoose.model('Assignment', assignmentSchema);
+
+export async function connectDatabase(uri) {
+  await mongoose.connect(uri);
+  await Promise.all([Room.init(), Participant.init(), Assignment.init()]);
+  return mongoose.connection;
+}
+
+export async function disconnectDatabase() {
+  await mongoose.disconnect();
+}
+
+export function isDuplicateKeyError(error) {
+  return error?.code === 11000;
 }
