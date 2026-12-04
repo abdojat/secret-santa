@@ -9,7 +9,9 @@
     "dev:client": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "test": "node --test"
+    "test": "node --test test/*.test.js",
+    "test:e2e": "playwright test",
+    "migrate": "node scripts/migrate.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
@@ -19,10 +21,12 @@
     "mongoose": "^9.13.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "react-router-dom": "^7.18.7",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^9.2.0",
     "mongodb-memory-server": "^11.4.0",
@@ -30,5 +34,8 @@
   },
   "overrides": {
     "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

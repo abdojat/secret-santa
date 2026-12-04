@@ -27,9 +27,10 @@ export function loadConfig(env = process.env) {
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
       throw new Error();
     }
+    if (env.NODE_ENV === 'production' && parsed.protocol !== 'https:') throw new Error();
     clientUrl = parsed.origin;
   } catch {
-    throw new Error('CLIENT_URL must be a valid HTTP or HTTPS origin.');
+    throw new Error('CLIENT_URL must be a valid HTTP or HTTPS origin, using HTTPS in production.');
   }
 
   return {

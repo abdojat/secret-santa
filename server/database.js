@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 
+mongoose.set('bufferTimeoutMS', 1000);
 const { Schema } = mongoose;
 
 const roomSchema = new Schema({
@@ -62,21 +63,26 @@ export const Session = mongoose.models.Session || mongoose.model('Session', sess
 export const Participant = mongoose.models.Participant || mongoose.model('Participant', participantSchema);
 export const Assignment = mongoose.models.Assignment || mongoose.model('Assignment', assignmentSchema);
 
-async function removeLegacyParticipantIndexes() {
-  const legacyIndexes = ['sessionHash_1', 'recoveryHash_1', 'roomId_normalizedName_1'];
-  for (const indexName of legacyIndexes) {
-    try {
-      await Participant.collection.dropIndex(indexName);
-    } catch (error) {
-      if (!['IndexNotFound', 'NamespaceNotFound'].includes(error.codeName)) throw error;
-    }
+export function legacyParticipantIndexes(indexes) {
+  return indexes.filter(index => {
+    if (!index.unique) return false;
+    const keys = Object.keys(index.key).sort().join(',');
+    return ['sessionHash', 'recoveryHash', 'normalizedName,roomId'].includes(keys);
+  });
+}
+export async function removeLegacyParticipantIndexes() {
+  let indexes;
+  try { indexes = await Participant.collection.indexes(); }
+  catch (error) { if (error.codeName === 'NamespaceNotFound') return; throw error; }
+  for (const index of legacyParticipantIndexes(indexes)) {
+    try { await Participant.collection.dropIndex(index.name); }
+    catch (error) { if (!['IndexNotFound', 'NamespaceNotFound'].includes(error.codeName)) throw error; }
   }
 }
 
 export async function connectDatabase(uri) {
-  await mongoose.connect(uri);
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10, autoIndex: process.env.NODE_ENV !== 'production' });
   await Promise.all([Room.init(), User.init(), Session.init()]);
-  await removeLegacyParticipantIndexes();
   await Promise.all([Participant.init(), Assignment.init()]);
   return mongoose.connection;
 }

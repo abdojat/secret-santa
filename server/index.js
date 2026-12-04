@@ -25,16 +25,21 @@ try {
   process.exitCode = 1;
 }
 
+let shuttingDown = false;
 if (application) {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, async () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      const deadline = setTimeout(() => { console.error('Shutdown deadline exceeded.'); process.exit(1); }, 25000);
+      deadline.unref();
       try {
         await application.close();
         process.exit(0);
       } catch (error) {
         console.error('Server shutdown failed.', { error: error.name });
-        process.exitCode = 1;
-      }
+        process.exit(1);
+      } finally { clearTimeout(deadline); }
     });
   }
 }

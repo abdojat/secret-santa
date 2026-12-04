@@ -29,3 +29,7 @@ test('assignments form a derangement with each participant selected once', () =>
 test('draw refuses fewer than three participants', () => {
   assert.throws(() => createAssignments([1, 2]), /At least three/);
 });
+
+test('draw rejects duplicate and malformed participant IDs', () => {
+  for (const ids of [[1,1,1], ['a','b','a'], [1,'1',2], [null,1,2], ['',1,2], null]) assert.throws(() => createAssignments(ids));
+});

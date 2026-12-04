@@ -28,3 +28,8 @@ test('backend configuration validates required values and returns normalized set
     loadConfig(incomplete);
   }, /MONGODB_URI/);
 });
+
+test('production requires an HTTPS client origin', () => {
+  assert.throws(() => loadConfig({ ...validEnvironment, NODE_ENV: 'production' }), /HTTPS/);
+  assert.equal(loadConfig({ ...validEnvironment, NODE_ENV: 'production', CLIENT_URL: 'https://santa.example/' }).clientUrl, 'https://santa.example');
+});

@@ -200,3 +200,8 @@ h1, h2, p { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.participant-username { display: block; color: var(--muted); font-weight: 400; }
+h1, h2, h3, .participant-name, .account-label, .recipient-name { overflow-wrap: anywhere; min-width: 0; }
+.invite-link { overflow-wrap: anywhere; }
+@media (max-width: 620px) { .room-header { flex-wrap: wrap; gap: 8px; height: auto; min-height: 76px; padding: 12px 0; } .account-label { max-width: 100px; } }

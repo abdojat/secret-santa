@@ -10,8 +10,12 @@ export function secureShuffle(items) {
 }
 
 export function createAssignments(participantIds) {
-  if (participantIds.length < 3) {
+  if (!Array.isArray(participantIds) || participantIds.length < 3) {
     throw new Error('At least three participants are required.');
+  }
+
+  if (new Set(participantIds.map(String)).size !== participantIds.length || participantIds.some(id => !['string', 'number'].includes(typeof id) || !String(id).trim())) {
+    throw new Error('Participant IDs must be unique nonempty strings or numbers.');
   }
 
   while (true) {
