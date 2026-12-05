@@ -82,6 +82,8 @@ export async function removeLegacyParticipantIndexes() {
 
 export async function connectDatabase(uri) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10, autoIndex: process.env.NODE_ENV !== 'production' });
+  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+  assertTransactionSupport(topology);
   await Promise.all([Room.init(), User.init(), Session.init()]);
   await Promise.all([Participant.init(), Assignment.init()]);
   return mongoose.connection;
@@ -93,4 +95,11 @@ export async function disconnectDatabase() {
 
 export function isDuplicateKeyError(error) {
   return error?.code === 11000;
+}
+
+export function assertTransactionSupport(topology) {
+  if (typeof topology?.setName === 'string' || topology?.msg === 'isdbgrid') return;
+  const error = new Error('MongoDB must be configured as a replica set or sharded cluster because this application requires transactions.');
+  error.name = 'MongoTransactionSupportError';
+  throw error;
 }

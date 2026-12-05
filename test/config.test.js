@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../server/config.js';
+import { assertTransactionSupport } from '../server/database.js';
 
 const validEnvironment = {
   PORT: '3000',
@@ -32,4 +33,13 @@ test('backend configuration validates required values and returns normalized set
 test('production requires an HTTPS client origin', () => {
   assert.throws(() => loadConfig({ ...validEnvironment, NODE_ENV: 'production' }), /HTTPS/);
   assert.equal(loadConfig({ ...validEnvironment, NODE_ENV: 'production', CLIENT_URL: 'https://santa.example/' }).clientUrl, 'https://santa.example');
+});
+
+test('database topology must support transactions', () => {
+  assert.doesNotThrow(() => assertTransactionSupport({ setName: 'rs0' }));
+  assert.doesNotThrow(() => assertTransactionSupport({ msg: 'isdbgrid' }));
+  assert.throws(() => assertTransactionSupport({ isWritablePrimary: true }), {
+    name: 'MongoTransactionSupportError',
+    message: /replica set or sharded cluster/
+  });
 });

@@ -18,7 +18,9 @@ try {
   const { port } = await application.listen(config.port);
   console.log(`Secret Santa server listening on port ${port}`);
 } catch (error) {
-  console.error('Server startup failed. Verify the environment configuration and MongoDB availability.', {
+  console.error(error.name === 'MongoTransactionSupportError'
+    ? error.message
+    : 'Server startup failed. Verify the environment configuration and MongoDB availability.', {
     error: error.name
   });
   await disconnectDatabase().catch(() => {});

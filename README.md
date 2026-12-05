@@ -8,7 +8,7 @@ A lightweight Secret Santa room app. Create a room, invite people with a six-cha
 - npm
 - MongoDB 6.0 or newer, configured as a replica set for local development, or a MongoDB Atlas cluster
 
-The application uses MongoDB transactions to make room creation, participant changes, and draws consistent. Transactions require a replica set; a standalone local `mongod` is not sufficient. For a single-node local replica set, start MongoDB with `mongod --replSet rs0 --dbpath <database-directory>` and initialize it once with `mongosh --eval "rs.initiate()"`. The example connection string works with the default local replica set.
+The application uses MongoDB transactions to make room creation, participant changes, and draws consistent. Transactions require a replica set; a standalone local `mongod` is not sufficient. For a single-node local replica set, start MongoDB with `mongod --replSet rs0 --dbpath <database-directory>` and initialize it once with `mongosh --eval "rs.initiate()"`. The example connection string explicitly selects that replica set. Startup verifies transaction-capable topology and exits with an actionable error if MongoDB is running standalone.
 
 ## Configure environment
 
