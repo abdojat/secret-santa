@@ -80,10 +80,54 @@ export async function removeLegacyParticipantIndexes() {
   }
 }
 
-export async function connectDatabase(uri) {
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10, autoIndex: process.env.NODE_ENV !== 'production' });
+const models = [Room, User, Session, Participant, Assignment];
+
+export async function inspectDatabaseIndexes() {
+  const indexes = await Participant.collection.indexes().catch(error => {
+    if (error.codeName === 'NamespaceNotFound') return [];
+    throw error;
+  });
+  const missingIndexes = [];
+  const duplicateGroups = [];
+  for (const model of models) {
+    const { toCreate } = await model.diffIndexes();
+    if (toCreate.length) missingIndexes.push({ collection: model.collection.name, keys: toCreate });
+    // Check every required unique index before changing any existing index. Never
+    // log the grouped keys: they can contain usernames or session token hashes.
+    for (const [keys, options] of model.schema.indexes()) {
+      if (!options.unique) continue;
+      const duplicates = await model.aggregate([
+        ...(options.partialFilterExpression ? [{ $match: options.partialFilterExpression }] : []),
+        { $group: { _id: Object.fromEntries(Object.keys(keys).map(key => [key, { $ifNull: [`$${key}`, null] }])), count: { $sum: 1 } } },
+        { $match: { count: { $gt: 1 } } },
+        { $count: 'groups' }
+      ]);
+      if (duplicates.length) duplicateGroups.push({ collection: model.collection.name, keys, groups: duplicates[0].groups });
+    }
+  }
+  return { obsoleteIndexes: legacyParticipantIndexes(indexes).map(index => index.name), missingIndexes, duplicateGroups };
+}
+
+export async function prepareDatabaseIndexes() {
+  const report = await inspectDatabaseIndexes();
+  if (report.duplicateGroups.length) {
+    throw Object.assign(new Error('Duplicate database records require manual review before index migration. No indexes changed.'), {
+      name: 'DatabaseIndexMigrationError'
+    });
+  }
+  // Establish account/membership/assignment uniqueness before removing the old
+  // browser-credential constraints. Preserve every document and unrelated index.
+  for (const model of models) await model.createIndexes();
+  await removeLegacyParticipantIndexes();
+  return report;
+}
+
+export async function connectDatabase(uri, { migrateIndexes = false } = {}) {
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000, maxPoolSize: 10,
+    autoIndex: !migrateIndexes && process.env.NODE_ENV !== 'production', autoCreate: !migrateIndexes });
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   assertTransactionSupport(topology);
+  if (migrateIndexes) await prepareDatabaseIndexes();
   await Promise.all([Room.init(), User.init(), Session.init()]);
   await Promise.all([Participant.init(), Assignment.init()]);
   return mongoose.connection;

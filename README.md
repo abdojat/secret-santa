@@ -75,14 +75,18 @@ The host can remove non-host participants before the draw. Other participants ca
 
 ## Existing room data migration
 
-Normal production startup does not drop indexes or migrate documents. Automatic index creation is disabled in production. Before deploying to a new database or upgrading legacy data, back up the database, stop application writes for the migration window, and run these commands against the intended database from a trusted administrator shell:
+Startup now prepares the database indexes before accepting requests. The old browser-based schema created non-sparse unique indexes on `sessionHash` and `recoveryHash`, plus a unique `roomId/normalizedName` index. Account-based memberships omit those fields, so leaving the old indexes in place rejects new room creation and joining with duplicate-key errors. Previously these were incorrectly displayed as database outages, and room creation could incorrectly say the account was already a member.
+
+Startup checks for duplicate records across every required unique index, creates the declared account, session, membership and assignment indexes, then removes only those known obsolete unique participant indexes. It preserves all documents and unrelated indexes. Duplicate records stop startup before any index changes; an administrator must review those records. The database user needs permission to inspect, create and drop indexes. Repeated startup is safe. Unlinked legacy memberships still require their original browser credentials before drawing.
+
+To inspect the planned changes or run the same repair separately, back up the database and run these commands against the intended database from a trusted administrator shell:
 
 ```sh
 npm run migrate
 npm run migrate -- --apply
 ```
 
-The first command is a dry run. The second explicitly removes only obsolete unique participant indexes on sessionHash, recoveryHash, or roomId/normalizedName and creates declared indexes. It never uses syncIndexes, drops collections, rewrites assignments, deletes accounts, or removes unrelated indexes. Repeated application is safe. Duplicate account memberships cause the command to stop for manual review before changing indexes. Resolve index-build errors before starting the updated service. Keep the existing SESSION_SECRET; changing it invalidates existing sessions and legacy credentials.
+The first command is read-only, including on an empty database: it reports obsolete indexes, missing declared indexes and counts of duplicate key groups without printing account data or session hashes. The second performs the same repair as startup. Neither uses syncIndexes, drops collections, rewrites assignments, deletes accounts, or removes unrelated indexes. Resolve index-build errors before starting the updated service. Keep the existing SESSION_SECRET; changing it invalidates existing sessions and legacy credentials.
 
 Legacy membership transfer is isolated under **Transfer an old browser room** on the authenticated home screen. Nothing is transferred automatically during startup, signup, or login. The confirmation identifies the room code and destination account. The server requires the original browser credential, verifies its HMAC, serializes the transfer against room deletion, and preserves participant IDs and assignments. Display names never establish ownership. Concurrent transfers can succeed only once. Unlinked memberships remain stored and prevent new draws until securely transferred.
 
@@ -111,7 +115,7 @@ HTTP headers constrain framing, content sources, referrers and browser permissio
 - Set NODE_ENV=production, MONGODB_URI, the unchanged SESSION_SECRET, and CLIENT_URL to the exact public HTTPS origin.
 - Leave VITE_API_URL empty in the production build. Local Vite development can keep http://localhost:3000 in frontend/.env.
 - Render supplies PORT. The app trusts one reverse-proxy hop; use that setting only behind the expected single Render proxy boundary.
-- Run and verify the explicit index migration before deploying to a new/legacy database. No migration runs in the Render build command.
+- Startup prepares required indexes and removes only known obsolete participant indexes before listening. The MongoDB user must have index-management permissions. `npm run migrate` provides a read-only preflight; no migration runs in the Render build command.
 - MongoDB must support transactions (Atlas or a replica set). Connection selection/connect timeouts are 10 seconds, the pool is capped at 10, and startup fails before listening if the database is unavailable.
 - SIGTERM/SIGINT close sockets, HTTP and database connections. Session/assignment persistence lives in MongoDB across cold starts.
 
@@ -131,6 +135,8 @@ All integration and browser tests allocate their own MongoDB memory replica sets
 If Chromium cannot be downloaded, use an installed Chrome with PLAYWRIGHT_CHANNEL=chrome (PowerShell: `$env:PLAYWRIGHT_CHANNEL='chrome'`) before running npm run test:e2e. Multi-user browser tests use reduced motion so Playwright can click the animated present without bypassing its actionability checks. Browser test output and traces are ignored by Git.
 
 The suite covers session replacement/independent devices, invalid credentials, token mismatch/expiry/concurrent initialization, username normalization, duplicate joins, invalid invitations, host permissions, join/leave/removal versus draw, deletion races, legacy transfer and password upgrades, assignment invariants/privacy/inconsistency, socket origins and revocation on both transports, malformed/oversized requests, database outage, migration dry-run/idempotence, invitation signup/login, refresh/history, multi-device My Rooms, removal/leave/delete synchronization, reveal, offline reconnect, cross-tab logout, mobile overflow, dialog focus/password clearing and temporary invitation failure/retry.
+
+The index regression tests reproduce rejected room creation and joining with the original non-sparse unique indexes, restart with the production startup repair, then verify room creation, joining and a three-person draw. They also verify preservation of legacy memberships, assignments and unrelated indexes, rejection of duplicate accounts before index changes, and a truly read-only dry run on an empty database.
 
 Known operational limits: rate limits are process-local, suitable for the single-service architecture; no multi-instance adapter is installed. Browser verification targets Chromium/Chrome, not Safari or Firefox. A network failure after a commit can leave an operation's result uncertain; the client revalidates rather than replaying arbitrary mutations. Inaccessible legacy credentials require independently verified administrative repair. This repository does not run load tests against Render or production Atlas.
 

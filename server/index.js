@@ -9,7 +9,7 @@ process.chdir(fileURLToPath(root));
 let application;
 
 try {
-  await connectDatabase(config.mongoUri);
+  await connectDatabase(config.mongoUri, { migrateIndexes: true });
   application = createApplication({
     clientUrl: config.clientUrl,
     sessionSecret: config.sessionSecret,
@@ -18,9 +18,9 @@ try {
   const { port } = await application.listen(config.port);
   console.log(`Secret Santa server listening on port ${port}`);
 } catch (error) {
-  console.error(error.name === 'MongoTransactionSupportError'
+  console.error(['MongoTransactionSupportError', 'DatabaseIndexMigrationError'].includes(error.name)
     ? error.message
-    : 'Server startup failed. Verify the environment configuration and MongoDB availability.', {
+    : 'Server startup failed. Verify environment configuration, MongoDB availability and index-management permissions. Run npm run migrate to inspect indexes.', {
     error: error.name
   });
   await disconnectDatabase().catch(() => {});

@@ -9,7 +9,7 @@ import { rateLimit } from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import { createAssignments } from './draw.js';
-import { Assignment, isDuplicateKeyError, Participant, Room, Session, User } from './database.js';
+import { Assignment, isDuplicateKeyError, legacyParticipantIndexes, Participant, Room, Session, User } from './database.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const NAME_MAX = 40;
@@ -375,7 +375,6 @@ export function createApplication({ clientUrl, sessionSecret, production = proce
       } catch (error) {
         if (isDuplicateKeyError(error)) {
           if (await Room.exists({ code })) continue;
-          return failure(res, 409, 'You are already in this room.');
         }
         throw error;
       }
@@ -710,6 +709,11 @@ export function createApplication({ clientUrl, sessionSecret, production = proce
     if (error.type === 'entity.parse.failed') return failure(res, 400, 'Invalid JSON body.');
     if (error.type === 'entity.too.large') return failure(res, 413, 'Request body is too large.');
     if (error.status) return failure(res, error.status, error.message, error.code);
+    if (isDuplicateKeyError(error)) {
+      if (legacyParticipantIndexes([{ unique: true, key: error.keyPattern || {} }]).length) return failure(res, 503,
+        'The database needs an index update before this room action can complete. Please contact the organizer.', 'DATABASE_INDEX_UPDATE_REQUIRED');
+      return failure(res, 409, 'This change conflicts with existing data. Refresh and try again.');
+    }
     if (/Mongo|Mongoose/.test(error.name)) return failure(res, 503, 'Database temporarily unavailable. Please try again.');
     return failure(res, 500, 'The request could not be completed. Please try again.');
   });
